@@ -27,6 +27,15 @@ def test_select_and_truncation(sales):
     "select * from duckdb_views()",
     "select current_setting('allowed_paths')",
     "not sql at all",
+    'select * from "duckdb_views"()',
+    'select "current_setting"(\'secret_directory\')',
+    "select current_setting /* x */ ('secret_directory')",
+    "select * from information_schema.tables",
+    "select * from sqlite_master",
+    "select * from pg_catalog.pg_settings",
+    "select * from query('select 1')",
+    "describe '/etc/hosts'",
+    "show all tables",
 ])
 def test_hostile_sql_is_refused(sales, sql):
     with pytest.raises(QueryError):
@@ -52,3 +61,15 @@ def test_profile(sales):
     assert roles == {"order_date": "time", "region": "category", "product": "category", "units": "measure",
                      "discount": "measure", "revenue": "measure", "cost": "measure"}
     assert p["rows"] == 2924 and p["suggestions"] and len(p["preview"]["rows"]) == 20
+
+
+def test_allowed_shapes(sales):
+    ok = ["with a as (select region from sales) select count(*) from a", "select * from range(3)",
+          "describe sales", "select * from SALES limit 1"]
+    for sql in ok:
+        assert run_query(sales, sql)["rows"]
+
+
+def test_result_bytes_are_bounded(sales):
+    out = run_query(sales, "select repeat('x', 1000000) from range(100)", max_rows=100)
+    assert out["truncated"] and len(out["rows"]) < 6

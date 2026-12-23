@@ -1,9 +1,12 @@
 """Turn an uploaded file into typed, immutable Parquet datasets."""
 
 import hashlib
+import os
 import re
 import sqlite3
 import tempfile
+import threading
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -15,6 +18,11 @@ from .store import Workspace
 MAX_BYTES = 200 * 1024 * 1024
 MAX_XLSX_UNPACKED = 500 * 1024 * 1024
 MAX_COLUMNS = 500
+MAX_CELLS = 5_000_000
+MAX_SQLITE_VALUE = 10 * 1024 * 1024
+SQLITE_SECONDS = 30
+MAX_TEXT_BYTES = 300 * 1024 * 1024
+INGEST_SECONDS = 120
 SUPPORTED = {".csv", ".tsv", ".txt", ".json", ".jsonl", ".ndjson", ".parquet", ".xlsx", ".db", ".sqlite", ".sqlite3"}
 
 
@@ -50,7 +58,7 @@ def table_name(workspace: Workspace, raw: str) -> str:
         base = f"t_{base}"
     taken = {d["name"] for d in workspace.datasets()}
     name, n = base, 2
-    while name in taken:
+    while name in taken or workspace.path(name).exists():
         name, n = f"{base}_{n}", n + 1
     return name
 
@@ -66,7 +74,9 @@ def ingest(workspace: Workspace, path: Path, filename: str) -> list[dict]:
     if path.stat().st_size == 0:
         raise IngestError("File is empty")
 
-    with closing(duckdb.connect()) as con:
+    with closing(duckdb.connect(config={"memory_limit": "1GB"})) as con:
+        timer = threading.Timer(INGEST_SECONDS, con.interrupt)
+        timer.start()
         try:
             if suffix == ".xlsx":
                 frames = _excel(path, stem)
@@ -84,6 +94,8 @@ def ingest(workspace: Workspace, path: Path, filename: str) -> list[dict]:
             raise
         except Exception as exc:  # parser errors come from three libraries
             raise IngestError(f"Could not read {filename}: {str(exc).splitlines()[0][:300]}") from exc
+        finally:
+            timer.cancel()
     if not created:
         raise IngestError("No non-empty tables found in the file")
     return created
@@ -98,31 +110,89 @@ def _reader(path: Path, suffix: str) -> str:
     return f"read_csv({file}, sample_size=-1, header=true)"
 
 
+def _bounded_frame(header: list, rows, budget: list[int]) -> pd.DataFrame:
+    """Build a frame from an untrusted row stream, stopping at the shared cell budget."""
+    if len(header) > MAX_COLUMNS:
+        raise IngestError(f"More than {MAX_COLUMNS} columns")
+    data, width, text = [], max(len(header), 1), 0
+    for row in rows:
+        data.append(row)
+        width = max(width, len(row))
+        if width > MAX_COLUMNS:
+            raise IngestError(f"More than {MAX_COLUMNS} columns")
+        if len(data) * width > budget[0]:  # charged at the padded size the frame will have
+            raise IngestError(f"File holds more than {MAX_CELLS:,} cells")
+        text += sum(len(v) for v in row if isinstance(v, (str, bytes)))
+        if text > MAX_TEXT_BYTES:
+            raise IngestError("File holds too much text")
+    budget[0] -= len(data) * width
+    names, seen = [], set()
+    for i in range(width):
+        value = header[i] if i < len(header) else None
+        name = base = str(value).strip() if value not in (None, "") else f"column_{i + 1}"
+        n = 2
+        while name.lower() in seen:
+            name, n = f"{base}_{n}", n + 1
+        seen.add(name.lower())
+        names.append(name)
+    frame = pd.DataFrame([[*row, *[None] * (width - len(row))] for row in data], columns=names)
+    frame = frame.dropna(how="all").dropna(axis=1, how="all")
+    for column in frame.columns[frame.dtypes == object]:
+        frame[column] = frame[column].map(lambda v: None if pd.isna(v) else str(v))
+    return frame
+
+
 def _excel(path: Path, stem: str):
     import zipfile
+
+    import openpyxl
 
     with zipfile.ZipFile(path) as archive:
         if sum(i.file_size for i in archive.infolist()) > MAX_XLSX_UNPACKED:
             raise IngestError("Workbook expands to more than 500 MB")
-    sheets = pd.read_excel(path, sheet_name=None, engine="openpyxl")
-    out = []
-    for sheet, frame in sheets.items():
-        frame = frame.dropna(how="all").dropna(axis=1, how="all")
-        if frame.empty:
-            continue
-        frame.columns = [str(c) for c in frame.columns]
-        for column in frame.columns[frame.dtypes == object]:
-            frame[column] = frame[column].map(lambda v: None if pd.isna(v) else str(v))
-        out.append((sheet if len(sheets) > 1 else stem, frame))
+    book = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    out, budget = [], [MAX_CELLS]
+    try:
+        for sheet in book.worksheets:
+            sheet.reset_dimensions()  # the declared size is attacker-controlled
+            rows = sheet.iter_rows(values_only=True)
+            header = next(rows, None)
+            if header is None:
+                continue
+            frame = _bounded_frame(list(header), rows, budget)
+            if not frame.empty:
+                out.append((sheet.title if len(book.worksheets) > 1 else stem, frame))
+    finally:
+        book.close()
     return out
 
 
+def _deny_functions(action, *_):
+    denied = {sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE}
+    return sqlite3.SQLITE_DENY if action in denied else sqlite3.SQLITE_OK
+
+
 def _sqlite(path: Path):
+    frames, budget = [], [MAX_CELLS]
     with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as source:
-        names = [r[0] for r in source.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
-        frames = [(n, pd.read_sql_query(f"SELECT * FROM {quote(n)}", source)) for n in names]
-    return [(n, f) for n, f in frames if not f.empty]
+        source.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_SQLITE_VALUE)
+        source.execute("PRAGMA trusted_schema=OFF")
+        deadline = time.monotonic() + SQLITE_SECONDS
+        source.set_progress_handler(lambda: time.monotonic() > deadline, 10_000)
+        # SQLite's own classification; views, virtual and shadow tables are skipped.
+        tables = [r[1] for r in source.execute("PRAGMA table_list")
+                  if r[0] == "main" and r[2] == "table" and not r[1].startswith("sqlite_")]
+        for name in tables:
+            columns = source.execute(f"PRAGMA table_xinfo({quote(name)})").fetchall()
+            if any(c[6] for c in columns):  # generated or hidden columns evaluate file-supplied SQL
+                raise IngestError(f"Table '{name}' uses generated columns, which are not supported")
+            source.set_authorizer(_deny_functions)
+            cursor = source.execute(f"SELECT * FROM {quote(name)}")
+            frame = _bounded_frame([c[0] for c in cursor.description], cursor, budget)
+            source.set_authorizer(None)
+            if not frame.empty:
+                frames.append((name, frame))
+    return frames
 
 
 NUMERIC_TEXT = r"^\s*-?[$€£₹]?\s*-?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?\s*%?\s*$"
@@ -168,8 +238,11 @@ def _store(workspace: Workspace, con, source: str, title: str, filename: str) ->
     columns = [(r[0], r[1]) for r in con.execute(f"DESCRIBE SELECT * FROM {source}").fetchall()]
     if len(columns) > MAX_COLUMNS:
         raise IngestError(f"More than {MAX_COLUMNS} columns")
+    limit = MAX_CELLS // len(columns)
+    counted = con.execute(f"SELECT count(*) FROM (SELECT 1 FROM {source} LIMIT {limit + 1})").fetchone()[0]
+    if counted > limit:
+        raise IngestError(f"'{title}' holds more than {MAX_CELLS:,} cells")
     exprs, notes = _coercions(con, source, columns)
-    name = table_name(workspace, title)
     with tempfile.TemporaryDirectory(dir=workspace.root) as tmp:
         target = Path(tmp) / "data.parquet"
         con.execute(f"COPY (SELECT {', '.join(exprs)} FROM {source}) TO {literal(str(target))} (FORMAT parquet)")
@@ -179,8 +252,17 @@ def _store(workspace: Workspace, con, source: str, title: str, filename: str) ->
             raise IngestError(f"'{title}' has no data rows")
         schema = [{"name": r[0], "type": kind_of(r[1])}
                   for r in con.execute(f"DESCRIBE SELECT * FROM {parquet}").fetchall()]
+        text = [f"coalesce(sum(strlen({quote(c['name'])})), 0)" for c in schema if c["type"] == "string"]
+        if text and con.execute(f"SELECT {' + '.join(text)} FROM {parquet}").fetchone()[0] > MAX_TEXT_BYTES:
+            raise IngestError(f"'{title}' holds too much text to load safely")
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
-        target.replace(workspace.path(name))
+        while True:
+            name = table_name(workspace, title)
+            try:
+                os.link(target, workspace.path(name))  # atomic, never overwrites
+                break
+            except FileExistsError:
+                continue
     return workspace.add_dataset(name, title, filename, rows, schema, digest, notes)
 
 
