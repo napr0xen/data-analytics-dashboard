@@ -8,3 +8,4 @@ data/
 .ruff_cache/
 node_modules/
 examples/sales.csv
+.claude/

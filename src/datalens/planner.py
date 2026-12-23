@@ -3,7 +3,7 @@
 import calendar
 import re
 
-from .profile import column_roles
+from .profile import column_roles, main_measure
 from .query import load_frame
 from .store import Workspace
 
@@ -27,9 +27,7 @@ def plan(workspace: Workspace, question: str) -> tuple[str, dict]:
     roles = column_roles(workspace, dataset, frame)
     mentioned = [c for c in roles if _mentions(text, c)]
     measures = [c for c, r in roles.items() if r == "measure"]
-    value = next((c for c in mentioned if roles[c] == "measure"), None) or next(
-        (c for c in measures if re.search(r"revenue|sales|amount|total|profit", c, re.IGNORECASE)),
-        measures[0] if measures else None)
+    value = next((c for c in mentioned if roles[c] == "measure"), None) or main_measure(measures)
     group = next((c for c in mentioned if roles[c] == "category"), None)
     times = [c for c, r in roles.items() if r == "time"]
     filters = {}

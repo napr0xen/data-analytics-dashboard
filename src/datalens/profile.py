@@ -36,6 +36,13 @@ def aggregation_for(column: str) -> str:
     return "avg" if RATE_NAME.search(column) else "sum"
 
 
+def main_measure(measures: list[str]) -> str | None:
+    """The measure a person most likely means: a money-like total, else the first one."""
+    named = (m for m in measures if aggregation_for(m) == "sum"
+             and re.search(r"revenue|sales|amount|total|profit", m, re.IGNORECASE))
+    return next(named, measures[0] if measures else None)
+
+
 def column_roles(workspace: Workspace, name: str, frame: pd.DataFrame | None = None) -> dict[str, str]:
     dataset = workspace.dataset(name)
     frame = load_frame(workspace, name) if frame is None else frame
@@ -96,13 +103,12 @@ def suggestions(columns: list[dict]) -> list[str]:
     measures, categories, times = pick("measure"), pick("category"), pick("time")
     out = []
     if measures:
-        main = next((m for m in measures if aggregation_for(m) == "sum" and re.search(
-            r"(revenue|sales|amount|total|profit)", m, re.IGNORECASE)), measures[0])
+        main = main_measure(measures)
         if times:
             out += [f"How has {main} changed over time?", f"Why did {main} change in the most recent month?",
                     f"Forecast {main} for the next 3 months", f"Are there unusual days in {main}?"]
         if categories:
-            out.append(f"What are the top {categories[0]} by {main}?")
+            out.append(f"Which {categories[0]} has the highest {main}?")
     if len(measures) > 1:
         out.append("Which variables are related to each other?")
     return out or ["Describe this dataset"]

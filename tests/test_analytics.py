@@ -23,7 +23,7 @@ def test_grouping_is_never_silently_dropped(sales):
 def test_explains_injected_slump(sales):
     out = run(sales, "explain_change", {"dataset": "sales", "value": "revenue", "period": "2025-11"})
     drivers = " ".join(out["findings"])
-    assert "Largest driver in region: East" in drivers
+    assert "Largest driver in region: East changed by -" in drivers
 
 
 def test_finds_injected_spike(sales):

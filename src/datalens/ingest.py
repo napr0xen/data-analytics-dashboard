@@ -55,6 +55,19 @@ def kind_of(duck_type: str) -> str:
     return "string" if t == "VARCHAR" else "other"
 
 
+def clean_names(names: list[str]) -> list[str]:
+    """Column names come from the file: drop control characters, cap the length, keep them unique."""
+    out, seen = [], set()
+    for i, raw in enumerate(names):
+        base = " ".join("".join(c if c.isprintable() else " " for c in raw).split())[:80] or f"column_{i + 1}"
+        name, n = base, 2
+        while name.lower() in seen:
+            name, n = f"{base}_{n}", n + 1
+        seen.add(name.lower())
+        out.append(name)
+    return out
+
+
 def table_name(workspace: Workspace, raw: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "_", raw.lower()).strip("_")[:48] or "dataset"
     if base[0].isdigit():
@@ -206,7 +219,7 @@ DATE_FORMATS = ["%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%Y/%m/%d", "%d %b %Y", "%b 
 def _coercions(con, source: str, columns: list[tuple[str, str]]) -> tuple[list[str], list[str]]:
     """Retype text columns that are really numbers or dates; report every change."""
     exprs, notes = [], []
-    for name, duck_type in columns:
+    for (name, duck_type), safe in zip(columns, clean_names([c[0] for c in columns])):
         col = quote(name)
         expr = col
         if kind_of(duck_type) == "other":
@@ -237,7 +250,7 @@ def _coercions(con, source: str, columns: list[tuple[str, str]]) -> tuple[list[s
                         if len(matches) > 1:
                             note += " (ambiguous: day/month order assumed, please check)"
                         notes.append(note)
-        exprs.append(f"{expr} AS {col}")
+        exprs.append(f"{expr} AS {quote(safe)}")
     return exprs, notes
 
 
