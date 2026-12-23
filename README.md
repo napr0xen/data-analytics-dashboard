@@ -6,6 +6,8 @@ inspect, re-run and put in a report.
 
 ## Demo
 
+**[▶ Try the demo](https://napr0xen.github.io/data-analytics-dashboard/)** — the real interface with saved answers about the sample data. Uploads, free-form questions and reports need the app running locally.
+
 ![Tour of DataLens: dataset overview, a plain-English question, analysis form, history](docs/demo/tour.gif)
 
 Captured with the synthetic sample data (`examples/make_sample.py`) and the offline analyst, so no language model was involved. Full-size screenshots: [overview](docs/demo/overview.png) · [ask](docs/demo/ask.png) · [analyze](docs/demo/analyze.png) · [history](docs/demo/history.png)
