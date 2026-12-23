@@ -13,6 +13,13 @@ def test_aggregate_matches_pandas(sales, sample_csv):
     assert {r[0]: r[1] for r in out["table"]["rows"]} == pytest.approx(truth.to_dict())
 
 
+def test_grouping_is_never_silently_dropped(sales):
+    out = run(sales, "aggregate", {"dataset": "sales", "value": "revenue", "by": "region", "time": "order_date"})
+    assert out["table"]["columns"] == ["region", "revenue"]
+    with pytest.raises(AnalysisError, match="not both"):
+        run(sales, "aggregate", {"dataset": "sales", "by": "region", "grain": "month"})
+
+
 def test_explains_injected_slump(sales):
     out = run(sales, "explain_change", {"dataset": "sales", "value": "revenue", "period": "2025-11"})
     drivers = " ".join(out["findings"])
