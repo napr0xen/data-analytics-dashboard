@@ -5,7 +5,7 @@ import json
 
 from . import analytics
 from .analytics import AGGS, GRAINS, AnalysisError
-from .query import QueryError
+from .query import QueryError, tables_used
 from .store import NotFound, Workspace
 
 DATASET = {"type": "string", "description": "Dataset (table) name"}
@@ -84,7 +84,7 @@ def _execute(workspace: Workspace, name: str, params: dict):
         output = TOOLS[name]["fn"](workspace, **params)
     except (QueryError, NotFound) as exc:
         raise AnalysisError(str(exc)) from exc
-    used = [params["dataset"]] if "dataset" in params else [d["name"] for d in workspace.datasets()]
+    used = [params["dataset"]] if "dataset" in params else tables_used(workspace, params["sql"])
     fingerprints = {n: workspace.dataset(n)["sha256"] for n in used}
     canonical = json.dumps(output, sort_keys=True, default=str)
     return output, fingerprints, hashlib.sha256(canonical.encode()).hexdigest()

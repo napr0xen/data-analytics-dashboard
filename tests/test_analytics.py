@@ -84,6 +84,15 @@ def test_replay_reproduces(sales, name, params):
     assert replay(sales, out["id"])["reproduced"]
 
 
+def test_sql_replay_ignores_unrelated_datasets(sales, tmp_path):
+    out = run(sales, "sql", {"sql": "select count(*) from sales"})
+    other = tmp_path / "o.csv"
+    other.write_text("a\n1\n")
+    ingest(sales, other, "o.csv")
+    sales.delete_dataset("o")
+    assert list(sales.analysis(out["id"])["datasets"]) == ["sales"] and replay(sales, out["id"])["reproduced"]
+
+
 def test_replay_detects_removed_data(sales):
     out = run(sales, "overview", {"dataset": "sales"})
     sales.delete_dataset("sales")
