@@ -6,10 +6,6 @@ inspect, re-run and put in a report.
 
 ## Demo
 
-**[▶ Try the live demo](https://datalens-demo-occb.onrender.com/)**. When it asks for an access token, enter `datalens-public-demo` (it may ask twice).
-
-> **Do not upload anything private.** This is one shared public workspace: every visitor can see and delete everyone's files, questions and analyses. It runs the offline analyst on free hosting, so the first visit after a quiet spell can take a minute, and uploads and history are lost at each restart. Hosted on Render from `main` using [`render.yaml`](render.yaml).
-
 ![Tour of DataLens: dataset overview, a plain-English question, analysis form, history](docs/demo/tour.gif)
 
 Captured with the synthetic sample data (`examples/make_sample.py`) and the offline analyst, so no language model was involved. Full-size screenshots: [overview](docs/demo/overview.png) · [ask](docs/demo/ask.png) · [analyze](docs/demo/analyze.png) · [history](docs/demo/history.png)
