@@ -1,0 +1,39 @@
+[project]
+name = "datalens"
+version = "1.0.0"
+description = "Evidence-first AI data analyst: every number comes from a reproducible computation."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "anthropic>=2.25.0",
+    "duckdb>=2.0.1",
+    "fastapi>=0.168.4",
+    "httpx>=0.29.0",
+    "numpy>=2.5.5",
+    "openpyxl>=3.1.5",
+    "pandas>=3.1.2",
+    "python-multipart>=0.0.37",
+    "scikit-learn>=1.10.0",
+    "scipy>=1.18.1",
+    "statsmodels>=0.15.0",
+    "uvicorn>=0.58.0",
+]
+
+[project.scripts]
+datalens = "datalens.__main__:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
