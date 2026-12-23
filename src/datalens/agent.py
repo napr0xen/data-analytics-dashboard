@@ -21,6 +21,8 @@ numbers yourself.
 Rules:
 - Every number in your answer must appear in a tool result. Do not derive new sums, ratios or differences; \
 if you need one, run another tool or an sql query that computes it.
+- "Share of the change" is how much of the total movement a segment explains, not the segment's own \
+percentage rise or fall.
 - Prefer the specialised tools. Use sql (DuckDB dialect) only for questions they do not cover.
 - If a tool returns an error, fix the parameters and retry.
 - Say what the data cannot tell us. A correlation or a segment breakdown is not proof of cause.
@@ -33,13 +35,14 @@ Datasets:
 
 
 def schema_context(workspace: Workspace) -> str:
-    samples = os.environ.get("DATALENS_SHARE_SAMPLES", "1") != "0"
+    # Controls only this schema summary. Tool results (which contain data) always reach the model.
+    samples = os.environ.get("DATALENS_SCHEMA_SAMPLES", "1") != "0"
     blocks = []
     for dataset in workspace.datasets()[-20:]:
         p = profile(workspace, dataset["name"])
-        lines = [f"Table {p['name']} ({p['rows']:,} rows, from {dataset['source']!r}):"]
+        lines = [f"Table {p['name']} ({p['rows']:,} rows, from {dataset['source'][:80]!r}):"]
         for c in p["columns"][:80]:
-            line = f"  - {c['name']}: {c['type']}, {c['role']}"
+            line = f"  - {json.dumps(c['name'])}: {c['type']}, {c['role']}"
             if samples and c["role"] == "category":
                 line += ", values include " + ", ".join(repr(t["value"][:40]) for t in c.get("top", []))
             if c["role"] == "time" and "min" in c:

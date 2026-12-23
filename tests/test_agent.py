@@ -62,7 +62,7 @@ def test_model_loop_runs_tools_and_flags_invented_numbers(sales):
                    and isinstance(m["content"][0], dict))
     assert [r["is_error"] for r in results] == [False, True]
     assert reply["unverified"] == ["31337"] and len(reply["analyses"]) == 1
-    assert "region: string, category" in seen[0]["system"]
+    assert '"region": string, category' in seen[0]["system"]
 
 
 def test_provider_failure_falls_back(sales):

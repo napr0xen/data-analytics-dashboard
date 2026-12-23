@@ -80,7 +80,10 @@ class Ollama:
             response.raise_for_status()
             message = response.json()["message"]
         except (httpx.HTTPError, KeyError, ValueError) as exc:
-            raise ProviderError(f"Ollama call failed: {str(exc)[:200]}") from exc
+            # The exception text can contain the host URL, including any credentials in it.
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            detail = f"HTTP {status}" if status else type(exc).__name__
+            raise ProviderError(f"Ollama call failed ({detail})") from exc
         self.messages.append(message)
         calls = []
         for i, call in enumerate(message.get("tool_calls") or []):
