@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: datalens-demo
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.render
+    autoDeploy: true
+    envVars:
+      # Deliberately public: it is printed in the README so anyone can try the demo.
+      - key: DATALENS_TOKEN
+        value: datalens-public-demo

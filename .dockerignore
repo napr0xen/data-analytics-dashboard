@@ -4,5 +4,6 @@ data
 .env
 **/__pycache__
 tests
-examples
+examples/*
+!examples/make_sample.py
 .claude

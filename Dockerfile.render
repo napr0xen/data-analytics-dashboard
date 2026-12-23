@@ -1,0 +1,13 @@
+# Public demo image for Render: the normal app plus the synthetic sample data already loaded.
+# Storage is temporary, so every restart goes back to just the sample.
+FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim
+WORKDIR /app
+COPY pyproject.toml uv.lock README.md ./
+RUN uv sync --frozen --no-dev --no-install-project
+COPY src ./src
+COPY examples/make_sample.py examples/
+RUN uv sync --frozen --no-dev && useradd --create-home app && mkdir /data && chown app /data
+USER app
+ENV DATALENS_DATA=/data DATALENS_PROVIDER=offline
+RUN python_bin=/app/.venv/bin/python; cp examples/make_sample.py /tmp/ && $python_bin /tmp/make_sample.py && /app/.venv/bin/datalens load /tmp/sales.csv
+CMD ["sh", "-c", "DATALENS_HOSTS=\"$RENDER_EXTERNAL_HOSTNAME\" exec /app/.venv/bin/datalens --host 0.0.0.0 --port \"${PORT:-10000}\""]
