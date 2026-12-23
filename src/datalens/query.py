@@ -97,6 +97,11 @@ def jsonable(value):
     return str(value)
 
 
+def tables_used(workspace: Workspace, sql: str) -> list[str]:
+    with closing(duckdb.connect()) as con:
+        return sorted(referenced_tables(con, sql, [d["name"] for d in workspace.datasets()]))
+
+
 def run_query(workspace: Workspace, sql: str, max_rows: int = 1000, timeout: float = TIMEOUT_SECONDS) -> dict:
     max_rows = max(1, min(int(max_rows), MAX_ROWS))
     if len(sql) > 20_000:

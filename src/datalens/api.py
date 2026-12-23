@@ -6,10 +6,10 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import FastAPI, File, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -19,9 +19,11 @@ from .analytics import AnalysisError
 from .ingest import MAX_BYTES, IngestError, ingest
 from .llm import ProviderError, make_provider
 from .profile import profile
+from .report import build_report
 from .store import NotFound, Workspace
 
 STATIC = Path(__file__).with_name("static")
+MAX_JSON_BYTES = 1_000_000
 LOCAL_HOSTS = ["127.0.0.1", "localhost", "[::1]", "testserver"]
 HEADERS = {
     "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
@@ -30,6 +32,46 @@ HEADERS = {
     "Referrer-Policy": "no-referrer",
 }
 log = logging.getLogger(__name__)
+
+
+class BodyLimit:
+    """Cap the bytes actually received; Content-Length can be absent or untrue."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        limit = MAX_BYTES + 1_000_000 if scope["path"] == "/api/datasets" else MAX_JSON_BYTES
+        total, rejected = 0, False
+
+        async def counted():
+            nonlocal total, rejected
+            message = await receive()
+            total += len(message.get("body", b""))
+            if total > limit:
+                rejected = True
+                return {"type": "http.disconnect"}  # stop reading; nothing further is accepted
+            return message
+
+        async def guarded(message):
+            if not rejected:
+                await send(message)
+
+        try:
+            await self.app(scope, counted, guarded)
+        except Exception:
+            if not rejected:
+                raise
+        if rejected:
+            await JSONResponse({"error": "Request too large"}, 413)(scope, receive, send)
+
+
+class ReportRequest(BaseModel):
+    title: str = Field(default="Analysis report", min_length=1, max_length=200)
+    analysis_ids: list[str] = Field(min_length=1, max_length=50)
+    format: Literal["html", "md"] = "html"
 
 
 class Question(BaseModel):
@@ -50,13 +92,11 @@ def create_app(workspace: Workspace) -> FastAPI:
             # A custom header cannot be sent cross-site without a CORS preflight, which we never grant.
             if request.method not in ("GET", "HEAD") and request.headers.get("x-datalens") != "1":
                 return JSONResponse({"error": "Missing X-DataLens header"}, 403)
-            length = request.headers.get("content-length", "0")
-            if length.isdigit() and int(length) > MAX_BYTES + 1_000_000:
-                return JSONResponse({"error": "Request too large"}, 413)
         response = await call_next(request)
         response.headers.update(HEADERS)
         return response
 
+    app.add_middleware(BodyLimit)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS + extra)
 
     def fail(status):
@@ -133,6 +173,13 @@ def create_app(workspace: Workspace) -> FastAPI:
     @app.post("/api/analyses/{analysis_id}/replay")
     def replay(analysis_id: str):
         return tools.replay(workspace, analysis_id)
+
+    @app.post("/api/report")
+    def report(body: ReportRequest):
+        content = build_report(workspace, body.title, body.analysis_ids, body.format)
+        media = "text/html" if body.format == "html" else "text/markdown"
+        return Response(content, media_type=f"{media}; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="report.{body.format}"'})
 
     @app.get("/")
     def index():

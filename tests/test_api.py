@@ -49,3 +49,25 @@ def test_token(workspace, monkeypatch):
     client = TestClient(create_app(workspace))
     assert client.get("/api/datasets").status_code == 401
     assert client.get("/api/datasets", headers={"Authorization": "Bearer test-token-for-pytest"}).status_code == 200
+
+
+def test_report_download(client, sample_csv):
+    upload(client, sample_csv)
+    run = client.post("/api/tools/overview", json={"dataset": "sales"}, headers=H).json()
+    out = client.post("/api/report", json={"analysis_ids": [run["id"]], "format": "md"}, headers=H)
+    assert out.status_code == 200 and "attachment" in out.headers["content-disposition"]
+
+
+def test_body_limit_counts_received_bytes(client, monkeypatch):
+    monkeypatch.setattr("datalens.api.MAX_BYTES", 0)
+
+    def chunks():  # chunked encoding: no Content-Length at all
+        yield b'--x\r\nContent-Disposition: form-data; name="file"; filename="a.csv"\r\n\r\n'
+        for _ in range(30):
+            yield b"1\n" * 50_000
+        yield b"\r\n--x--\r\n"
+
+    headers = {**H, "Content-Type": "multipart/form-data; boundary=x"}
+    assert client.post("/api/datasets", content=chunks(), headers=headers).status_code == 413
+    big = {"question": "a" * 1_100_000}
+    assert client.post("/api/ask", json=big, headers=H).status_code == 413

@@ -200,7 +200,18 @@ async function reportView() {
 }
 
 function reportControls() {
-  return [];
+  const title = el("input", { type: "text", value: "Analysis report", maxlength: 200, "aria-label": "Report title" });
+  const make = (format) => (e) => busy(e.currentTarget, async () => {
+    const ids = [...view.querySelectorAll("input[type=checkbox]:checked")].map((c) => c.value).reverse();
+    if (!ids.length) throw new Error("Tick the analyses to include in the report.");
+    const blob = await api("/report", { method: "POST", json: { title: title.value || "Analysis report", analysis_ids: ids, format }, blob: true });
+    const link = el("a", { href: URL.createObjectURL(blob), download: `report.${format}` });
+    link.click();
+    URL.revokeObjectURL(link.href);
+  });
+  return [el("div", { class: "card row" }, title,
+    el("button", { class: "primary", onclick: make("html") }, "Download HTML report"),
+    el("button", { onclick: make("md") }, "Download Markdown"))];
 }
 
 const VIEWS = { overview: overviewView, ask: askView, analyze: analyzeView, report: reportView };
