@@ -30,6 +30,7 @@ HEADERS = {
                                "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-cache",  # revalidate, so an upgrade never leaves old scripts running
 }
 log = logging.getLogger(__name__)
 

@@ -12,6 +12,26 @@ export function el(tag, attrs = {}, ...children) {
   return node;
 }
 
+// Lucide-style line icons, one size and stroke.
+const ICONS = {
+  trash: "M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6",
+  upload: "M12 16V4M7 9l5-5 5 5M4 20h16",
+  alert: "M12 9v4M12 17h.01M10.3 4 2.6 18a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 4a2 2 0 0 0-3.4 0",
+};
+
+export function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: 16, height: 16, fill: "none", stroke: "currentColor",
+    "stroke-width": 1.75, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) svg.setAttribute(k, v);
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", ICONS[name]);
+  svg.append(path);
+  return svg;
+}
+
+export const note = (text) => el("p", { class: "note" }, icon("alert"), el("span", {}, text));
+export const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+
 let token = sessionStorage.getItem("datalens-token") || "";
 
 export async function api(path, options = {}) {
@@ -54,13 +74,16 @@ export async function busy(button, task) {
 
 const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 });
 
+const isNumber = (v) => typeof v === "number";
+
 export function table(columns, rows) {
+  const numeric = columns.map((_, i) => rows.some((r) => isNumber(r[i])) && rows.every((r) => r[i] == null || isNumber(r[i])));
+  const cell = (v, i) => el("td", { class: numeric[i] && "num" },
+    v == null ? "—" : isNumber(v) ? numberFormat.format(v) : String(v).replace(/T00:00:00(\.0+)?$/, ""));
   return el("div", { class: "table-wrap", tabindex: "0" },
     el("table", {},
-      el("thead", {}, el("tr", {}, columns.map((c) => el("th", { scope: "col" }, c)))),
-      el("tbody", {}, rows.map((row) => el("tr", {}, row.map((v) =>
-        typeof v === "number" ? el("td", { class: "num" }, numberFormat.format(v)) : el("td", {}, v == null ? "—" : String(v))
-      ))))));
+      el("thead", {}, el("tr", {}, columns.map((c, i) => el("th", { scope: "col", class: numeric[i] && "num" }, c)))),
+      el("tbody", {}, rows.map((row) => el("tr", {}, row.map(cell))))));
 }
 
 const charts = new Set();
@@ -78,18 +101,18 @@ export function disposeCharts() {
   charts.clear();
 }
 
-export function resultCard(result, extra) {
-  const plot = result.chart && el("div", { class: "chart", role: "img", "aria-label": `${result.title}. Data is in the table below.` });
+export function resultCard(result) {
+  const plot = result.chart && el("div", { class: "chart", role: "img", "aria-label": `${result.title}. The same data is in the table below.` });
   const card = el("article", { class: "card" },
     el("h3", {}, result.title),
-    el("ul", {}, result.findings.map((f) => el("li", {}, f))),
-    result.caveats.map((c) => el("p", { class: "caveat" }, c)),
+    el("ul", { class: "findings" }, result.findings.map((f) => el("li", {}, f))),
+    result.caveats.map(note),
     plot,
-    el("details", { open: !result.chart }, el("summary", {}, `Data (${result.table.rows.length} rows)`), table(result.table.columns, result.table.rows)),
+    el("details", { open: !result.chart }, el("summary", {}, `Data, ${plural(result.table.rows.length, "row")}`),
+      table(result.table.columns, result.table.rows)),
     el("details", {}, el("summary", {}, "How this was computed"),
       el("p", { class: "muted" }, result.method),
-      el("p", { class: "muted" }, `Analysis ${result.id}: ${result.tool} ${JSON.stringify(result.params)}`)),
-    extra);
+      el("p", { class: "stamp" }, `analysis ${result.id} · ${result.tool} ${JSON.stringify(result.params)}`)));
   // Charts need a laid-out size, so draw once the card is in the document.
   if (plot) requestAnimationFrame(() => plot.isConnected && drawChart(plot, result.chart));
   return card;
