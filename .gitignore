@@ -9,3 +9,4 @@ data/
 node_modules/
 examples/sales.csv
 .claude/
+_site/
