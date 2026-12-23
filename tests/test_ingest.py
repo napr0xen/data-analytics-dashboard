@@ -54,6 +54,25 @@ def test_rejects_bad_files(workspace, tmp_path, name, content):
     assert workspace.datasets() == []
 
 
+def test_hostile_containers(workspace, tmp_path, monkeypatch):
+    db = tmp_path / "g.db"
+    with sqlite3.connect(db) as con:
+        con.execute("create table t (a int, b blob generated always as (zeroblob(a)))")
+        con.execute("insert into t (a) values (5)")
+    with pytest.raises(IngestError, match="generated"):
+        ingest(workspace, db, "g.db")
+
+    monkeypatch.setattr("datalens.ingest.MAX_CELLS", 10)
+    xlsx = tmp_path / "big.xlsx"
+    pd.DataFrame({"a": range(50)}).to_excel(xlsx, index=False)
+    csv = tmp_path / "big.csv"
+    csv.write_text("a\n" + "1\n" * 50)
+    for path in (xlsx, csv):
+        with pytest.raises(IngestError, match="cells"):
+            ingest(workspace, path, path.name)
+    assert workspace.datasets() == [] and list(workspace.data_dir.iterdir()) == []
+
+
 def test_delete(sales):
     sales.delete_dataset("sales")
     assert sales.datasets() == [] and not sales.path("sales").exists()
