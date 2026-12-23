@@ -72,3 +72,14 @@ def test_body_limit_counts_received_bytes(client, monkeypatch):
     assert client.post("/api/datasets", content=chunks(), headers=headers).status_code == 413
     big = {"question": "a" * 1_100_000}
     assert client.post("/api/ask", json=big, headers=H).status_code == 413
+
+
+def test_trend_preview_is_not_recorded(client, sample_csv):
+    upload(client, sample_csv)
+    out = client.get("/api/datasets/sales/trend").json()
+    assert out["value"] == "revenue" and out["trend"]["chart"]["type"] == "line"
+    assert client.get("/api/datasets/sales/trend?value=units").json()["value"] == "units"
+    assert client.get("/api/datasets/sales/trend?value=nope").status_code == 400
+    assert client.get("/api/analyses").json() == []
+    client.post("/api/datasets", files={"file": ("n.csv", b"a,b\nx,1\n")}, headers=H)
+    assert client.get("/api/datasets/n/trend").json() == {"trend": None}
