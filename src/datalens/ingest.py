@@ -38,18 +38,21 @@ def literal(text: str) -> str:
     return "'" + text.replace("'", "''") + "'"
 
 
+INTEGERS = {f"{u}{t}" for u in ("", "U") for t in ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT")}
+
+
 def kind_of(duck_type: str) -> str:
+    """Classify exact scalar types; anything else (nested, blob, interval) is 'other'."""
     t = duck_type.upper()
-    if t.startswith(("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT",
-                     "UINTEGER", "UBIGINT")):
+    if t in INTEGERS:
         return "integer"
-    if t.startswith(("DOUBLE", "FLOAT", "DECIMAL", "REAL")):
+    if t in ("DOUBLE", "FLOAT", "REAL") or (t.startswith("DECIMAL(") and t.endswith(")")):
         return "number"
-    if t.startswith(("DATE", "TIMESTAMP")):
+    if t in ("DATE", "TIMESTAMP", "TIMESTAMP WITH TIME ZONE", "TIMESTAMP_S", "TIMESTAMP_MS", "TIMESTAMP_NS"):
         return "datetime"
     if t == "BOOLEAN":
         return "boolean"
-    return "string"
+    return "string" if t == "VARCHAR" else "other"
 
 
 def table_name(workspace: Workspace, raw: str) -> str:
@@ -123,9 +126,10 @@ def _bounded_frame(header: list, rows, budget: list[int]) -> pd.DataFrame:
         if len(data) * width > budget[0]:  # charged at the padded size the frame will have
             raise IngestError(f"File holds more than {MAX_CELLS:,} cells")
         text += sum(len(v) for v in row if isinstance(v, (str, bytes)))
-        if text > MAX_TEXT_BYTES:
+        if text > budget[1]:
             raise IngestError("File holds too much text")
     budget[0] -= len(data) * width
+    budget[1] -= text
     names, seen = [], set()
     for i in range(width):
         value = header[i] if i < len(header) else None
@@ -151,7 +155,7 @@ def _excel(path: Path, stem: str):
         if sum(i.file_size for i in archive.infolist()) > MAX_XLSX_UNPACKED:
             raise IngestError("Workbook expands to more than 500 MB")
     book = openpyxl.load_workbook(path, read_only=True, data_only=True)
-    out, budget = [], [MAX_CELLS]
+    out, budget = [], [MAX_CELLS, MAX_TEXT_BYTES]
     try:
         for sheet in book.worksheets:
             sheet.reset_dimensions()  # the declared size is attacker-controlled
@@ -173,7 +177,7 @@ def _deny_functions(action, *_):
 
 
 def _sqlite(path: Path):
-    frames, budget = [], [MAX_CELLS]
+    frames, budget = [], [MAX_CELLS, MAX_TEXT_BYTES]
     with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as source:
         source.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_SQLITE_VALUE)
         source.execute("PRAGMA trusted_schema=OFF")
@@ -205,6 +209,9 @@ def _coercions(con, source: str, columns: list[tuple[str, str]]) -> tuple[list[s
     for name, duck_type in columns:
         col = quote(name)
         expr = col
+        if kind_of(duck_type) == "other":
+            expr = f"CAST({col} AS VARCHAR)"
+            notes.append(f"'{name}': {duck_type[:40]} values are stored as text")
         if kind_of(duck_type) == "string":
             total = con.execute(f"SELECT count({col}) FROM {source}").fetchone()[0]
             if total:

@@ -22,6 +22,8 @@ TABLE_FUNCTIONS = {"range", "generate_series", "unnest"}
 # Functions that read settings, secrets or run SQL held in a string.
 DENIED_FUNCTIONS = {"current_setting", "getvariable", "getenv", "query", "query_table", "which_secret",
                     "json_execute_serialized_sql"}
+# Unqualified names with these prefixes can resolve to DuckDB's own catalog views.
+SYSTEM_PREFIXES = ("pg_", "sqlite_", "duckdb_", "pragma_")
 NOT_ALLOWED = "Only a single read-only SELECT over your datasets is allowed"
 
 
@@ -38,16 +40,29 @@ def _nodes(tree):
             yield from _nodes(child)
 
 
+def _scoped(tree, visible: frozenset = frozenset()):
+    """Yield every node with the CTE names that are in scope there."""
+    if isinstance(tree, dict):
+        if "cte_map" in tree:
+            names = {e["key"].lower() for e in tree["cte_map"].get("map", [])}
+            if any(n.startswith(SYSTEM_PREFIXES) for n in names):
+                raise QueryError("CTE names may not start with a system catalog prefix")
+            visible = visible | names
+        yield tree, visible
+        tree = list(tree.values())
+    if isinstance(tree, list):
+        for child in tree:
+            yield from _scoped(child, visible)
+
+
 def referenced_tables(con, sql: str, datasets: list[str]) -> set[str]:
     """Allow-list check on DuckDB's own parse tree. Returns the datasets the query reads."""
     tree = json.loads(con.execute("SELECT json_serialize_sql(?::VARCHAR)", [sql]).fetchone()[0])
     if tree.get("error"):
         raise QueryError(NOT_ALLOWED)
-    nodes = list(_nodes(tree))
-    ctes = {e["key"].lower() for n in nodes if "cte_map" in n for e in n["cte_map"].get("map", [])}
     known = {d.lower(): d for d in datasets}
     used = set()
-    for node in nodes:
+    for node, ctes in _scoped(tree):
         function = str(node.get("function_name") or "").lower()
         if function.startswith(("duckdb_", "pragma_")) or function in DENIED_FUNCTIONS:
             raise QueryError(f"Function '{function}' is not allowed")
@@ -62,7 +77,7 @@ def referenced_tables(con, sql: str, datasets: list[str]) -> set[str]:
             name = node.get("table_name", "").lower()
             if node.get("schema_name") or node.get("catalog_name") or (name not in known and name not in ctes):
                 raise QueryError(f"Unknown table '{node.get('table_name')}'. Available: {', '.join(datasets)}")
-            if name in known:
+            if name in known:  # loaded even when a CTE shadows it, since the CTE may read it
                 used.add(known[name])
     return used
 
@@ -131,5 +146,5 @@ def run_query(workspace: Workspace, sql: str, max_rows: int = 1000, timeout: flo
 def load_frame(workspace: Workspace, name: str):
     """The whole dataset as a pandas frame, for statistics."""
     workspace.dataset(name)
-    with closing(duckdb.connect(config={"threads": 1})) as con:
+    with closing(duckdb.connect(config={"threads": 1, "memory_limit": "1GB"})) as con:
         return con.execute(f"SELECT * FROM read_parquet({literal(str(workspace.path(name)))})").df()

@@ -36,6 +36,9 @@ def test_select_and_truncation(sales):
     "select * from query('select 1')",
     "describe '/etc/hosts'",
     "show all tables",
+    "select * from pg_settings, (with pg_settings as (select 1) select 1)",
+    "with duckdb_settings as (select 1) select * from duckdb_settings",
+    "select * from x, (with x as (select 1) select 1)",
 ])
 def test_hostile_sql_is_refused(sales, sql):
     with pytest.raises(QueryError):
