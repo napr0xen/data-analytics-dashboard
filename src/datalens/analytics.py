@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from .profile import aggregation_for, column_roles, profile
+from .profile import aggregation_for, column_roles, main_measure, profile
 from .query import jsonable, load_frame, run_query
 from .store import Workspace
 
@@ -61,7 +61,7 @@ class Data:
             preferred = [c for c in allowed if kind == "time" or self.roles[c] == "measure"]
             if not preferred:
                 raise AnalysisError(f"'{self.name}' has no {kind} column")
-            return preferred[0]
+            return preferred[0] if kind == "time" else main_measure(preferred)
         match = next((c for c in allowed if c.lower() == name.lower()), None)
         if match is None:
             raise AnalysisError(f"'{name}' is not a {kind} column. Choose one of: {', '.join(allowed) or 'none'}")
@@ -238,8 +238,9 @@ def explain_change(ws, dataset, value=None, time=None, grain="month", period=Non
     chart = None
     if leaders:
         for _, dim, segment, change in sorted(leaders, reverse=True)[:3]:
-            part = f", {change / delta:.0%} of the total change" if agg == "sum" and delta else ""
-            findings.append(f"Largest driver in {dim}: {segment} ({'+' if change >= 0 else ''}{fmt(change)}{part}).")
+            part = (f", which accounts for {change / delta:.0%} of the overall change (not {segment}'s own percentage change)"
+                    if agg == "sum" and delta else "")
+            findings.append(f"Largest driver in {dim}: {segment} changed by {'+' if change >= 0 else ''}{fmt(change)}{part}.")
         top = rows[:10]
         chart = {"type": "bar", "x": [f"{r[0]}: {r[1]}" for r in top],
                  "series": [{"name": f"change in {value}", "data": [clean(r[4]) for r in top]}]}
@@ -447,8 +448,8 @@ def forecast(ws, dataset, value=None, time=None, grain="month", horizon=3, filte
     chart = {"type": "line", "x": [str(i) for i in series.index] + future, "series": [
         {"name": value, "data": history + [None] * horizon},
         {"name": "forecast", "data": pad[:-1] + [history[-1]] + [clean(v) for v in predicted], "style": "dashed"},
-        {"name": "80% low", "data": pad + [clean(v) for v in low], "style": "dotted"},
-        {"name": "80% high", "data": pad + [clean(v) for v in high], "style": "dotted"}]}
+        {"name": "80% low", "data": pad[:-1] + [history[-1]] + [clean(v) for v in low], "style": "dotted"},
+        {"name": "80% high", "data": pad[:-1] + [history[-1]] + [clean(v) for v in high], "style": "dotted"}]}
     return result(f"Forecast of {value} by {grain}", findings, [grain, "forecast", "80% low", "80% high"],
                   list(zip(future, predicted, low, high)),
                   f"{agg} per {grain}; {len(scores)} methods compared by rolling-origin backtest over the last "

@@ -1,0 +1,241 @@
+import { api, busy, disposeCharts, drawChart, el, notify, resultCard, table } from "./ui.js";
+
+const state = { datasets: [], current: null, view: "overview", tools: {}, profiles: {} };
+const view = document.getElementById("view");
+
+async function profileOf(name) {
+  state.profiles[name] ||= await api(`/datasets/${encodeURIComponent(name)}/profile`);
+  return state.profiles[name];
+}
+
+async function refresh(select) {
+  state.datasets = await api("/datasets");
+  state.profiles = {};
+  const names = state.datasets.map((d) => d.name);
+  state.current = select || (names.includes(state.current) ? state.current : names[0]) || null;
+  renderSidebar();
+  await show(state.view);
+}
+
+function renderSidebar() {
+  document.getElementById("datasets").replaceChildren(...state.datasets.map((d) =>
+    el("li", {},
+      el("button", { "aria-current": String(d.name === state.current), onclick: () => { state.current = d.name; renderSidebar(); show(state.view); } },
+        d.name, el("div", { class: "muted" }, `${d.rows.toLocaleString()} rows`)),
+      el("button", { "aria-label": `Delete ${d.name}`, title: "Delete", onclick: (e) => {
+        if (window.confirm(`Delete dataset "${d.name}"? This cannot be undone.`)) {
+          busy(e.currentTarget, async () => { await api(`/datasets/${encodeURIComponent(d.name)}`, { method: "DELETE" }); await refresh(); });
+        }
+      } }, "×"))));
+}
+
+async function show(name) {
+  state.view = name;
+  notify("");
+  disposeCharts();
+  for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-current", String(b.dataset.view === name));
+  if (!state.current && name !== "report") {
+    view.replaceChildren(el("div", { class: "card" }, el("h3", {}, "Bring your data"),
+      el("p", {}, "Add a spreadsheet, export or SQLite file to start. It stays on this machine.")));
+    return;
+  }
+  view.replaceChildren(el("p", { class: "muted" }, "Loading…"));
+  try {
+    const content = await VIEWS[name]();
+    if (state.view === name) view.replaceChildren(...content);
+  } catch (error) {
+    view.replaceChildren();
+    notify(error.message);
+  }
+}
+
+async function overviewView() {
+  const p = await profileOf(state.current);
+  const stat = (label, value) => el("div", { class: "stat" }, el("span", { class: "muted" }, label), el("b", {}, value.toLocaleString()));
+  const histograms = p.columns.filter((c) => c.histogram).slice(0, 6).map((c) => {
+    const plot = el("div", { class: "chart", style: "height:200px", role: "img", "aria-label": `Distribution of ${c.name}: minimum ${c.min}, median ${c.median}, maximum ${c.max}` });
+    requestAnimationFrame(() => plot.isConnected && drawChart(plot, { type: "bar",
+      x: c.histogram.counts.map((_, i) => Number(c.histogram.edges[i].toPrecision(3))),
+      series: [{ name: "rows", data: c.histogram.counts }] }));
+    return el("div", { class: "card" }, el("h3", {}, c.name), plot);
+  });
+  return [
+    el("h2", {}, p.title),
+    el("div", { class: "stats" }, stat("Rows", p.rows), stat("Columns", p.columns.length), stat("Duplicate rows", p.duplicates),
+      stat("Missing values", p.columns.reduce((n, c) => n + c.missing, 0))),
+    el("div", { class: "card" }, el("h3", {}, "Questions to start with"), el("div", { class: "chips" },
+      p.suggestions.map((s) => el("button", { onclick: async () => { await show("ask"); submitQuestion(s); } }, s)))),
+    p.warnings.length ? el("div", { class: "card" }, el("h3", {}, "Data quality"), p.warnings.map((w) => el("p", { class: "warning" }, w))) : null,
+    el("div", { class: "card" }, el("h3", {}, "Columns"),
+      table(["column", "type", "role", "missing", "distinct", "min", "max"],
+        p.columns.map((c) => [c.name, c.type, c.role, c.missing, c.distinct, c.min, c.max]))),
+    ...histograms,
+    el("div", { class: "card" }, el("h3", {}, "First rows"), table(p.preview.columns, p.preview.rows)),
+  ].filter(Boolean);
+}
+
+function prose(text) {
+  return text.split("\n").filter((l) => l.trim()).map((line) => {
+    const parts = line.replace(/^#+\s*/, "").replace(/^\s*[-*]\s+/, "• ").split(/\*\*(.+?)\*\*/);
+    return el("p", {}, parts.map((part, i) => (i % 2 ? el("strong", {}, part) : part)));
+  });
+}
+
+function replyBlock(content, meta, analyses) {
+  return el("div", {},
+    el("div", { class: "card answer" }, prose(content),
+      meta.notice ? el("p", { class: "caveat" }, meta.notice) : null,
+      meta.unverified?.length ? el("p", { class: "caveat" }, `Check these figures: ${meta.unverified.join(", ")} could not be traced to a computed result.`) : null,
+      el("p", { class: "muted" }, meta.provider === "offline" ? "Offline analyst (no language model)" : `${meta.provider} · ${meta.model}`)),
+    analyses.map((a) => resultCard(a)));
+}
+
+let log;
+async function submitQuestion(question) {
+  const button = document.querySelector("form.ask button");
+  await busy(button, async () => {
+    const pending = el("p", { class: "muted" }, "Analysing…");
+    log.append(el("p", { class: "question" }, question), pending);
+    pending.scrollIntoView({ block: "nearest" });
+    try {
+      // Naming the selected dataset keeps the answer on what the user is looking at.
+      const mentions = state.datasets.some((d) => question.toLowerCase().includes(d.name.replaceAll("_", " ")));
+      const reply = await api("/ask", { method: "POST", json: { question: mentions || state.datasets.length < 2 ? question : `${question} (dataset: ${state.current})` } });
+      pending.replaceWith(replyBlock(reply.answer, reply, reply.analyses));
+    } catch (error) {
+      pending.remove();
+      throw error;
+    }
+  });
+}
+
+async function askView() {
+  const [messages, p] = await Promise.all([api("/messages"), profileOf(state.current)]);
+  log = el("div", {});
+  for (const m of messages.slice(-12)) {
+    if (m.role === "user") log.append(el("p", { class: "question" }, m.content));
+    else {
+      const analyses = await Promise.all((m.meta.analyses || []).map((id) => api(`/analyses/${id}`)));
+      log.append(replyBlock(m.content, m.meta, analyses.map((a) => ({ ...a.result, id: a.id, tool: a.tool, params: a.params }))));
+    }
+  }
+  const input = el("input", { type: "text", required: true, maxlength: 4000, "aria-label": "Your question", placeholder: "Ask about your data…" });
+  return [
+    log,
+    el("form", { class: "ask", onsubmit: (e) => { e.preventDefault(); const q = input.value.trim(); input.value = ""; if (q) submitQuestion(q); } },
+      input, el("button", { class: "primary", type: "submit" }, "Ask")),
+    el("div", { class: "chips" }, p.suggestions.map((s) => el("button", { onclick: () => submitQuestion(s) }, s))),
+    messages.length ? el("p", {}, el("button", { onclick: (e) => busy(e.currentTarget, async () => { await api("/messages", { method: "DELETE" }); await show("ask"); }) }, "Clear conversation")) : "",
+  ];
+}
+
+const LABELS = { overview: "Data overview", aggregate: "Totals and trends", explain_change: "Explain a change",
+  relationships: "Relationships", anomalies: "Anomalies", forecast: "Forecast", sql: "SQL query" };
+
+function field(key, spec, p, required) {
+  const columns = p.columns.map((c) => c.name);
+  const choices = spec.enum
+    || (key === "value" && p.columns.filter((c) => ["number", "integer"].includes(c.type)).map((c) => c.name))
+    || (key === "time" && p.columns.filter((c) => c.type === "datetime").map((c) => c.name))
+    || (key === "by" && columns);
+  if (key === "sql") {
+    const box = el("textarea", { name: key, required: true, "aria-label": "SQL", spellcheck: "false" });
+    box.value = `SELECT * FROM "${p.name}" LIMIT 20`;
+    return box;
+  }
+  const control = choices
+    ? el("select", { name: key }, el("option", { value: "" }, "automatic"), choices.map((c) => el("option", { value: c }, c)))
+    : el("input", { name: key, type: ["integer", "number"].includes(spec.type) ? "number" : "text", step: spec.type === "integer" ? 1 : "any", required });
+  return el("label", { title: spec.description }, key === "filters" ? "filter (column=value)" : key, control);
+}
+
+async function analyzeView() {
+  const p = await profileOf(state.current);
+  const output = el("div", {});
+  const form = el("form", { class: "card" });
+  const picker = el("select", { "aria-label": "Analysis type" },
+    Object.keys(state.tools).map((n) => el("option", { value: n }, LABELS[n] || n)));
+  const build = () => {
+    const tool = state.tools[picker.value];
+    const fields = Object.entries(tool.schema.properties)
+      .filter(([key]) => key !== "dataset" && key !== "title")
+      .map(([key, spec]) => field(key, spec, p, false));
+    form.replaceChildren(el("p", { class: "muted" }, tool.description), el("div", { class: "fields" }, fields),
+      el("button", { class: "primary", type: "submit" }, "Run"));
+  };
+  picker.addEventListener("change", build);
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const tool = picker.value;
+    const params = tool === "sql" ? {} : { dataset: state.current };
+    for (const [key, raw] of new FormData(form)) {
+      const value = String(raw).trim();
+      if (!value) continue;
+      if (key === "filters") {
+        const [column, ...rest] = value.split("=");
+        params.filters = { [column.trim()]: rest.join("=").trim() };
+      } else params[key] = value;
+    }
+    busy(e.submitter, async () => output.prepend(resultCard(await api(`/tools/${tool}`, { method: "POST", json: params }))));
+  });
+  picker.value = "aggregate";
+  build();
+  return [el("h2", {}, `Analyze ${state.current}`), picker, form, output];
+}
+
+async function reportView() {
+  const analyses = await api("/analyses");
+  if (!analyses.length) return [el("p", { class: "muted" }, "Analyses you run or ask for appear here.")];
+  const items = analyses.map((a) => {
+    const status = el("span", { class: "muted", role: "status" });
+    return el("li", { class: "card" },
+      el("label", { class: "row" }, el("input", { type: "checkbox", value: a.id }), el("strong", {}, a.result.title)),
+      el("p", { class: "muted" }, `${new Date(a.created * 1000).toLocaleString()} · ${a.result.findings[0]}`),
+      el("div", { class: "row" }, el("button", { onclick: (e) => busy(e.currentTarget, async () => {
+        const out = await api(`/analyses/${a.id}/replay`, { method: "POST" });
+        status.textContent = `${out.reproduced ? "✓ Reproduced" : "✗ Not reproduced"}: ${out.reason}`;
+      }) }, "Re-run and verify"), status));
+  });
+  return [el("h2", {}, "History"), ...reportControls(), el("ul", {}, items)];
+}
+
+function reportControls() {
+  return [];
+}
+
+const VIEWS = { overview: overviewView, ask: askView, analyze: analyzeView, report: reportView };
+
+document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
+const picker = document.getElementById("file");
+document.querySelector(".upload").setAttribute("tabindex", "0");
+document.querySelector(".upload").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); picker.click(); } });
+picker.addEventListener("change", async () => {
+  const file = picker.files[0];
+  if (!file) return;
+  const data = new FormData();
+  data.append("file", file);
+  const status = document.getElementById("status");
+  const before = status.textContent;
+  status.textContent = `Importing ${file.name}…`;
+  try {
+    const created = await api("/datasets", { method: "POST", body: data });
+    state.view = "overview";
+    await refresh(created[0].name);
+  } catch (error) {
+    notify(error.message);
+  }
+  status.textContent = before;
+  picker.value = "";
+});
+
+(async () => {
+  try {
+    const [status, tools] = await Promise.all([api("/status"), api("/tools")]);
+    state.tools = tools;
+    document.getElementById("status").textContent = status.provider === "offline"
+      ? "Offline analyst: no language model configured" : `Model: ${status.model}`;
+    await refresh();
+  } catch (error) {
+    notify(error.message);
+  }
+})();
