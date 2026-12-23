@@ -144,7 +144,9 @@ def aggregate(ws, dataset, value=None, agg=None, by=None, time=None, grain=None,
     frame = data.filtered(filters)
     method = f"{agg} of {value}" + (f" filtered by {filters}" if filters else "")
 
-    if time or grain:
+    if by is not None and grain:
+        raise AnalysisError("Use `by` to rank groups or `grain` for a trend, not both; use sql for a grouped trend")
+    if grain or (time and by is None):
         time = data.column(time, "time")
         grain = grain or _auto_grain(pd.to_datetime(frame[time].dropna()))
         series, caveats = time_series(frame, time, value, agg, grain)

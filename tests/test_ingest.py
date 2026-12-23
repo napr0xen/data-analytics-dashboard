@@ -73,6 +73,13 @@ def test_hostile_containers(workspace, tmp_path, monkeypatch):
     assert workspace.datasets() == [] and list(workspace.data_dir.iterdir()) == []
 
 
+def test_nested_values_become_text(workspace, tmp_path):
+    path = tmp_path / "n.json"
+    path.write_text('[{"a": [1, 2], "b": {"c": 1}}]')
+    [ds] = ingest(workspace, path, "n.json")
+    assert [c["type"] for c in ds["columns"]] == ["string", "string"]
+
+
 def test_delete(sales):
     sales.delete_dataset("sales")
     assert sales.datasets() == [] and not sales.path("sales").exists()
