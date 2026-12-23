@@ -96,6 +96,11 @@ export function drawChart(node, spec) {
   charts.add(chart);
 }
 
+// Frees charts whose element has been replaced.
+export function disposeDetached() {
+  charts.forEach((c) => { if (!c.getDom().isConnected) { c.dispose(); charts.delete(c); } });
+}
+
 export function disposeCharts() {
   charts.forEach((c) => c.dispose());
   charts.clear();

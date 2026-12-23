@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import agent, tools
+from . import agent, analytics, tools
 from .analytics import AnalysisError
 from .ingest import MAX_BYTES, IngestError, ingest
 from .llm import ProviderError, make_provider
@@ -141,6 +141,16 @@ def create_app(workspace: Workspace) -> FastAPI:
     @app.get("/api/datasets/{name}/profile")
     def dataset_profile(name: str):
         return profile(workspace, name)
+
+    @app.get("/api/datasets/{name}/trend")
+    def trend(name: str, value: str | None = None):
+        """A preview for the overview page: computed like any analysis, but not added to the history."""
+        columns = workspace.dataset(name)["columns"]
+        time = next((c["name"] for c in columns if c["type"] == "datetime"), None)
+        if time is None or not any(c["type"] in ("number", "integer") for c in columns):
+            return {"trend": None}
+        result = analytics.aggregate(workspace, name, value=value, time=time)
+        return {"trend": result, "time": time, "value": result["table"]["columns"][1]}
 
     @app.get("/api/tools")
     def tool_list():

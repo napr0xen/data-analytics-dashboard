@@ -1,4 +1,4 @@
-import { api, busy, disposeCharts, drawChart, el, icon, note, notify, plural, resultCard, table } from "./ui.js";
+import { api, busy, disposeCharts, disposeDetached, drawChart, el, icon, note, notify, plural, resultCard, table } from "./ui.js";
 
 const state = { datasets: [], current: null, view: "overview", tools: {}, profiles: {} };
 const view = document.getElementById("view");
@@ -50,8 +50,42 @@ async function show(name) {
   }
 }
 
+// The overview's lead chart. A preview until saved, so browsing does not fill the history.
+async function trendCard(p) {
+  const url = `/datasets/${encodeURIComponent(p.name)}/trend`;
+  let current = await api(url);
+  if (!current.trend) return null;
+  const card = el("article", { class: "card lead" });
+  const measures = p.columns.filter((c) => c.role === "measure").map((c) => c.name);
+  const select = el("select", { "aria-label": "Measure shown in the chart" },
+    measures.map((m) => el("option", { value: m, selected: m === current.value }, m)));
+  const draw = () => {
+    const { trend } = current;
+    const plot = el("div", { class: "chart", role: "img", "aria-label": `${trend.title}. ${trend.findings.join(" ")}` });
+    const saved = el("span", { class: "muted", role: "status" });
+    card.replaceChildren(
+      el("div", { class: "row between" }, el("h3", {}, trend.title), measures.length > 1 ? select : ""),
+      el("ul", { class: "findings" }, trend.findings.map((f) => el("li", {}, f))),
+      plot,
+      ...trend.caveats.map(note),
+      el("div", { class: "row save" }, el("button", { onclick: (e) => busy(e.currentTarget, async () => {
+        await api("/tools/aggregate", { method: "POST", json: { dataset: p.name, value: current.value, time: current.time } });
+        saved.textContent = "Saved. Find it in History";
+      }) }, "Save to history"), saved));
+    requestAnimationFrame(() => plot.isConnected && drawChart(plot, trend.chart));
+  };
+  select.addEventListener("change", () => busy(select, async () => {
+    current = await api(`${url}?value=${encodeURIComponent(select.value)}`);
+    draw();
+    disposeDetached();
+  }));
+  draw();
+  return card;
+}
+
 async function overviewView() {
   const p = await profileOf(state.current);
+  const trend = await trendCard(p);
   const missing = p.columns.reduce((n, c) => n + c.missing, 0);
   const histograms = p.columns.filter((c) => c.histogram).slice(0, 6).map((c) => {
     const plot = el("div", { class: "chart small", role: "img", "aria-label": `Distribution of ${c.name}: minimum ${c.min}, median ${c.median}, maximum ${c.max}` });
@@ -64,6 +98,7 @@ async function overviewView() {
     el("h2", {}, p.title),
     el("p", { class: "lede" }, [plural(p.rows, "row"), plural(p.columns.length, "column"),
       plural(missing, "missing value"), plural(p.duplicates, "duplicate row")].join(" · ")),
+    trend,
     el("div", { class: "card" }, el("h3", {}, "Questions to start with"), el("div", { class: "chips" },
       p.suggestions.map((s) => el("button", { onclick: async () => { await show("ask"); submitQuestion(s); } }, s)))),
     p.warnings.length ? el("div", { class: "card" }, el("h3", {}, "Data quality"), p.warnings.map(note)) : null,
@@ -98,6 +133,8 @@ async function submitQuestion(question) {
   const button = document.querySelector("form.ask button");
   await busy(button, async () => {
     const pending = el("p", { class: "muted" }, "Analysing…");
+    const started = Date.now();
+    const clock = setInterval(() => { pending.textContent = `Analysing… ${Math.round((Date.now() - started) / 1000)}s`; }, 1000);
     log.append(el("p", { class: "question" }, question), pending);
     pending.scrollIntoView({ block: "nearest" });
     try {
@@ -108,6 +145,8 @@ async function submitQuestion(question) {
     } catch (error) {
       pending.remove();
       throw error;
+    } finally {
+      clearInterval(clock);
     }
   });
 }
@@ -219,17 +258,32 @@ async function reportView() {
 
 function reportControls() {
   const title = el("input", { type: "text", value: "Analysis report", maxlength: 200, "aria-label": "Report title" });
+  const boxes = () => [...view.querySelectorAll(".history input")];
+  const ticked = () => boxes().filter((c) => c.checked);
   const make = (format) => (e) => busy(e.currentTarget, async () => {
-    const ids = [...view.querySelectorAll("input[type=checkbox]:checked")].map((c) => c.value).reverse();
-    if (!ids.length) throw new Error("Tick the analyses to include in the report.");
+    const ids = ticked().map((c) => c.value).reverse();
     const blob = await api("/report", { method: "POST", json: { title: title.value || "Analysis report", analysis_ids: ids, format }, blob: true });
     const link = el("a", { href: URL.createObjectURL(blob), download: `report.${format}` });
     link.click();
     URL.revokeObjectURL(link.href);
   });
-  return [el("div", { class: "card row" }, title,
-    el("button", { class: "primary", onclick: make("html") }, "Download HTML report"),
-    el("button", { onclick: make("md") }, "Download Markdown"))];
+  const html = el("button", { class: "primary", disabled: true, onclick: make("html") }, "Download HTML report");
+  const md = el("button", { disabled: true, onclick: make("md") }, "Download Markdown");
+  const count = el("span", { class: "muted", role: "status" }, "None selected");
+  const update = () => {
+    const n = ticked().length;
+    html.disabled = md.disabled = n === 0 || n > 50;
+    count.textContent = n > 50 ? "A report holds up to 50 analyses" : n ? `${n} selected` : "None selected";
+    all.textContent = n ? "Clear selection" : "Select all";
+  };
+  const all = el("button", { onclick: () => {
+    const on = ticked().length === 0;
+    boxes().forEach((c, i) => { c.checked = on && i < 50; });
+    update();
+  } }, "Select all");
+  // The list renders beside these controls, so listen on the view.
+  view.onchange = (e) => { if (e.target.closest(".history")) update(); };
+  return [el("div", { class: "card row" }, title, html, md, all, count)];
 }
 
 const VIEWS = { overview: overviewView, ask: askView, analyze: analyzeView, report: reportView };
@@ -239,9 +293,7 @@ const picker = document.getElementById("file");
 document.querySelector(".upload").prepend(icon("upload"));
 document.querySelector(".upload").setAttribute("tabindex", "0");
 document.querySelector(".upload").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); picker.click(); } });
-picker.addEventListener("change", async () => {
-  const file = picker.files[0];
-  if (!file) return;
+async function importFile(file) {
   const data = new FormData();
   data.append("file", file);
   const status = document.getElementById("status");
@@ -255,7 +307,20 @@ picker.addEventListener("change", async () => {
     notify(error.message);
   }
   status.textContent = before;
+}
+
+picker.addEventListener("change", async () => {
+  if (picker.files[0]) await importFile(picker.files[0]);
   picker.value = "";
+});
+const dragsFiles = (e) => e.dataTransfer?.types.includes("Files");
+window.addEventListener("dragover", (e) => { if (dragsFiles(e)) { e.preventDefault(); document.body.classList.add("dropping"); } });
+window.addEventListener("dragleave", (e) => { if (!e.relatedTarget) document.body.classList.remove("dropping"); });
+window.addEventListener("drop", (e) => {
+  if (!dragsFiles(e)) return;
+  e.preventDefault();
+  document.body.classList.remove("dropping");
+  if (e.dataTransfer.files[0]) importFile(e.dataTransfer.files[0]);
 });
 
 (async () => {

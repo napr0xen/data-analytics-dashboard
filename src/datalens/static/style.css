@@ -118,3 +118,8 @@ details summary { cursor: pointer; color: var(--text-2); font-size: 13px; font-w
   .history li > button { justify-self: start; margin-left: 28px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.between { justify-content: space-between; }
+.between h3 { margin: 0; }
+.lead .between { margin-bottom: 8px; }
+.save { margin-top: 8px; }
+body.dropping::after { content: "Drop the file to import it"; position: fixed; inset: 12px; display: grid; place-items: center; z-index: 10; pointer-events: none; font-size: 18px; font-weight: 500; border: 2px dashed var(--accent); border-radius: 12px; background: color-mix(in srgb, var(--bg) 92%, transparent); }
