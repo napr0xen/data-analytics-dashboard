@@ -4,6 +4,14 @@ An AI data analyst that does not do arithmetic in its head. Upload a spreadsheet
 question in plain English, and get an answer whose numbers come from recorded computations that you can
 inspect, re-run and put in a report.
 
+## Demo
+
+![Tour of DataLens: dataset overview, a plain-English question, analysis form, history](docs/demo/tour.gif)
+
+Captured with the synthetic sample data (`examples/make_sample.py`) and the offline analyst, so no language model was involved. Full-size screenshots: [overview](docs/demo/overview.png) · [ask](docs/demo/ask.png) · [analyze](docs/demo/analyze.png) · [history](docs/demo/history.png)
+
+To run it, follow [Quick start](#quick-start).
+
 ## Quick start
 
 Needs [uv](https://docs.astral.sh/uv/) (it fetches Python).
