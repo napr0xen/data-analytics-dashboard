@@ -1,4 +1,4 @@
-import { api, busy, disposeCharts, drawChart, el, notify, resultCard, table } from "./ui.js";
+import { api, busy, disposeCharts, drawChart, el, icon, note, notify, plural, resultCard, table } from "./ui.js";
 
 const state = { datasets: [], current: null, view: "overview", tools: {}, profiles: {} };
 const view = document.getElementById("view");
@@ -19,14 +19,14 @@ async function refresh(select) {
 
 function renderSidebar() {
   document.getElementById("datasets").replaceChildren(...state.datasets.map((d) =>
-    el("li", {},
-      el("button", { "aria-current": String(d.name === state.current), onclick: () => { state.current = d.name; renderSidebar(); show(state.view); } },
-        d.name, el("div", { class: "muted" }, `${d.rows.toLocaleString()} rows`)),
-      el("button", { "aria-label": `Delete ${d.name}`, title: "Delete", onclick: (e) => {
+    el("li", { class: d.name === state.current && "current" },
+      el("button", { class: "pick", "aria-current": String(d.name === state.current), onclick: () => { state.current = d.name; renderSidebar(); show(state.view); } },
+        d.name, el("div", { class: "muted" }, plural(d.rows, "row"))),
+      el("button", { class: "remove", "aria-label": `Delete ${d.name}`, title: `Delete ${d.name}`, onclick: (e) => {
         if (window.confirm(`Delete dataset "${d.name}"? This cannot be undone.`)) {
           busy(e.currentTarget, async () => { await api(`/datasets/${encodeURIComponent(d.name)}`, { method: "DELETE" }); await refresh(); });
         }
-      } }, "×"))));
+      } }, icon("trash")))));
 }
 
 async function show(name) {
@@ -35,8 +35,9 @@ async function show(name) {
   disposeCharts();
   for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-current", String(b.dataset.view === name));
   if (!state.current && name !== "report") {
-    view.replaceChildren(el("div", { class: "card" }, el("h3", {}, "Bring your data"),
-      el("p", {}, "Add a spreadsheet, export or SQLite file to start. It stays on this machine.")));
+    view.replaceChildren(el("div", { class: "empty" }, el("h2", {}, "Add a file to start"),
+      el("p", {}, "Upload a spreadsheet, export or SQLite database. You can then ask questions, and every number in an answer links to the calculation behind it."),
+      el("button", { class: "primary", onclick: () => document.getElementById("file").click() }, "Choose a file")));
     return;
   }
   view.replaceChildren(el("p", { class: "muted" }, "Loading…"));
@@ -51,9 +52,9 @@ async function show(name) {
 
 async function overviewView() {
   const p = await profileOf(state.current);
-  const stat = (label, value) => el("div", { class: "stat" }, el("span", { class: "muted" }, label), el("b", {}, value.toLocaleString()));
+  const missing = p.columns.reduce((n, c) => n + c.missing, 0);
   const histograms = p.columns.filter((c) => c.histogram).slice(0, 6).map((c) => {
-    const plot = el("div", { class: "chart", style: "height:200px", role: "img", "aria-label": `Distribution of ${c.name}: minimum ${c.min}, median ${c.median}, maximum ${c.max}` });
+    const plot = el("div", { class: "chart small", role: "img", "aria-label": `Distribution of ${c.name}: minimum ${c.min}, median ${c.median}, maximum ${c.max}` });
     requestAnimationFrame(() => plot.isConnected && drawChart(plot, { type: "bar",
       x: c.histogram.counts.map((_, i) => Number(c.histogram.edges[i].toPrecision(3))),
       series: [{ name: "rows", data: c.histogram.counts }] }));
@@ -61,22 +62,24 @@ async function overviewView() {
   });
   return [
     el("h2", {}, p.title),
-    el("div", { class: "stats" }, stat("Rows", p.rows), stat("Columns", p.columns.length), stat("Duplicate rows", p.duplicates),
-      stat("Missing values", p.columns.reduce((n, c) => n + c.missing, 0))),
+    el("p", { class: "lede" }, [plural(p.rows, "row"), plural(p.columns.length, "column"),
+      plural(missing, "missing value"), plural(p.duplicates, "duplicate row")].join(" · ")),
     el("div", { class: "card" }, el("h3", {}, "Questions to start with"), el("div", { class: "chips" },
       p.suggestions.map((s) => el("button", { onclick: async () => { await show("ask"); submitQuestion(s); } }, s)))),
-    p.warnings.length ? el("div", { class: "card" }, el("h3", {}, "Data quality"), p.warnings.map((w) => el("p", { class: "warning" }, w))) : null,
+    p.warnings.length ? el("div", { class: "card" }, el("h3", {}, "Data quality"), p.warnings.map(note)) : null,
     el("div", { class: "card" }, el("h3", {}, "Columns"),
       table(["column", "type", "role", "missing", "distinct", "min", "max"],
         p.columns.map((c) => [c.name, c.type, c.role, c.missing, c.distinct, c.min, c.max]))),
-    ...histograms,
+    histograms.length ? el("div", { class: "grid" }, histograms) : null,
     el("div", { class: "card" }, el("h3", {}, "First rows"), table(p.preview.columns, p.preview.rows)),
   ].filter(Boolean);
 }
 
 function prose(text) {
   return text.split("\n").filter((l) => l.trim()).map((line) => {
-    const parts = line.replace(/^#+\s*/, "").replace(/^\s*[-*]\s+/, "• ").split(/\*\*(.+?)\*\*/);
+    // Bold is rendered; other markdown marks are removed rather than shown literally.
+    const clean = line.replace(/^#+\s*/, "").replace(/^\s*[-*]\s+/, "• ").replace(/(?<![*\w])\*(?!\*)([^*]+)\*(?![*\w])/g, "$1").replace(/`([^`]*)`/g, "$1");
+    const parts = clean.split(/\*\*(.+?)\*\*/);
     return el("p", {}, parts.map((part, i) => (i % 2 ? el("strong", {}, part) : part)));
   });
 }
@@ -84,9 +87,9 @@ function prose(text) {
 function replyBlock(content, meta, analyses) {
   return el("div", {},
     el("div", { class: "card answer" }, prose(content),
-      meta.notice ? el("p", { class: "caveat" }, meta.notice) : null,
-      meta.unverified?.length ? el("p", { class: "caveat" }, `Check these figures: ${meta.unverified.join(", ")} could not be traced to a computed result.`) : null,
-      el("p", { class: "muted" }, meta.provider === "offline" ? "Offline analyst (no language model)" : `${meta.provider} · ${meta.model}`)),
+      meta.notice ? note(meta.notice) : null,
+      meta.unverified?.length ? note(`Check these figures: ${meta.unverified.join(", ")} could not be traced to a computed result.`) : null,
+      el("p", { class: "stamp" }, meta.provider === "offline" ? "offline analyst, no language model" : `written by ${meta.model} (${meta.provider})`)),
     analyses.map((a) => resultCard(a)));
 }
 
@@ -120,17 +123,28 @@ async function askView() {
     }
   }
   const input = el("input", { type: "text", required: true, maxlength: 4000, "aria-label": "Your question", placeholder: "Ask about your data…" });
+  const clear = el("button", { onclick: (e) => busy(e.currentTarget, async () => { await api("/messages", { method: "DELETE" }); await show("ask"); }) }, "Clear conversation");
   return [
-    log,
-    el("form", { class: "ask", onsubmit: (e) => { e.preventDefault(); const q = input.value.trim(); input.value = ""; if (q) submitQuestion(q); } },
-      input, el("button", { class: "primary", type: "submit" }, "Ask")),
+    el("h2", {}, `Ask about ${state.current}`),
     el("div", { class: "chips" }, p.suggestions.map((s) => el("button", { onclick: () => submitQuestion(s) }, s))),
-    messages.length ? el("p", {}, el("button", { onclick: (e) => busy(e.currentTarget, async () => { await api("/messages", { method: "DELETE" }); await show("ask"); }) }, "Clear conversation")) : "",
+    log,
+    messages.length ? clear : "",
+    el("div", { class: "composer" },
+      el("form", { class: "ask", onsubmit: (e) => { e.preventDefault(); const q = input.value.trim(); input.value = ""; if (q) submitQuestion(q); } },
+        input, el("button", { class: "primary", type: "submit" }, "Ask"))),
   ];
 }
 
 const LABELS = { overview: "Data overview", aggregate: "Totals and trends", explain_change: "Explain a change",
   relationships: "Relationships", anomalies: "Anomalies", forecast: "Forecast", sql: "SQL query" };
+
+// The tool descriptions are written for the model; this one names parameters a person never sees.
+const HINTS = { aggregate: "Totals, averages or counts, ranked by group or traced over time with a trend test." };
+const FIELDS = { value: "Measure", agg: "Calculation", by: "Group by", time: "Date column", grain: "Period",
+  top: "Groups to show", filters: "Filter (column=value)", period: "Period to explain", horizon: "Periods ahead",
+  sensitivity: "Outlier threshold" };
+const CHOICES = { sum: "Total", avg: "Average", count: "Row count", min: "Minimum", max: "Maximum", median: "Median",
+  day: "Day", week: "Week", month: "Month", quarter: "Quarter", year: "Year" };
 
 function field(key, spec, p, required) {
   const columns = p.columns.map((c) => c.name);
@@ -144,9 +158,9 @@ function field(key, spec, p, required) {
     return box;
   }
   const control = choices
-    ? el("select", { name: key }, el("option", { value: "" }, "automatic"), choices.map((c) => el("option", { value: c }, c)))
+    ? el("select", { name: key }, el("option", { value: "" }, "Auto"), choices.map((c) => el("option", { value: c }, (spec.enum && CHOICES[c]) || c)))
     : el("input", { name: key, type: ["integer", "number"].includes(spec.type) ? "number" : "text", step: spec.type === "integer" ? 1 : "any", required });
-  return el("label", { title: spec.description }, key === "filters" ? "filter (column=value)" : key, control);
+  return el("label", { title: spec.description }, FIELDS[key] || key, control);
 }
 
 async function analyzeView() {
@@ -160,8 +174,8 @@ async function analyzeView() {
     const fields = Object.entries(tool.schema.properties)
       .filter(([key]) => key !== "dataset" && key !== "title")
       .map(([key, spec]) => field(key, spec, p, false));
-    form.replaceChildren(el("p", { class: "muted" }, tool.description), el("div", { class: "fields" }, fields),
-      el("button", { class: "primary", type: "submit" }, "Run"));
+    form.replaceChildren(el("p", { class: "muted" }, HINTS[picker.value] || tool.description), el("div", { class: "fields" }, fields),
+      el("button", { class: "primary", type: "submit" }, "Run analysis"));
   };
   picker.addEventListener("change", build);
   form.addEventListener("submit", (e) => {
@@ -180,23 +194,27 @@ async function analyzeView() {
   });
   picker.value = "aggregate";
   build();
-  return [el("h2", {}, `Analyze ${state.current}`), picker, form, output];
+  return [el("h2", {}, `Analyze ${state.current}`), el("p", {}, picker), form, output];
 }
 
 async function reportView() {
   const analyses = await api("/analyses");
-  if (!analyses.length) return [el("p", { class: "muted" }, "Analyses you run or ask for appear here.")];
+  if (!analyses.length) {
+    return [el("div", { class: "empty" }, el("h2", {}, "No analyses yet"),
+      el("p", {}, "Every analysis you run or ask for is kept here, ready to re-check or put in a report."))];
+  }
   const items = analyses.map((a) => {
     const status = el("span", { class: "muted", role: "status" });
-    return el("li", { class: "card" },
-      el("label", { class: "row" }, el("input", { type: "checkbox", value: a.id }), el("strong", {}, a.result.title)),
-      el("p", { class: "muted" }, `${new Date(a.created * 1000).toLocaleString()} · ${a.result.findings[0]}`),
-      el("div", { class: "row" }, el("button", { onclick: (e) => busy(e.currentTarget, async () => {
+    return el("li", {},
+      el("label", {}, el("input", { type: "checkbox", value: a.id }), el("span", {}, el("strong", {}, a.result.title),
+        el("span", { class: "muted" }, `${new Date(a.created * 1000).toLocaleString()} · ${a.result.findings[0]}`))),
+      el("button", { onclick: (e) => busy(e.currentTarget, async () => {
         const out = await api(`/analyses/${a.id}/replay`, { method: "POST" });
-        status.textContent = `${out.reproduced ? "✓ Reproduced" : "✗ Not reproduced"}: ${out.reason}`;
-      }) }, "Re-run and verify"), status));
+        status.textContent = `${out.reproduced ? "Reproduced" : "Not reproduced"}: ${out.reason}`;
+      }) }, "Re-run and verify"), status);
   });
-  return [el("h2", {}, "History"), ...reportControls(), el("ul", {}, items)];
+  return [el("h2", {}, "History and reports"), el("p", { class: "lede" }, "Tick the analyses to include, then download a report"),
+    ...reportControls(), el("ul", { class: "history" }, items)];
 }
 
 function reportControls() {
@@ -218,6 +236,7 @@ const VIEWS = { overview: overviewView, ask: askView, analyze: analyzeView, repo
 
 document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
 const picker = document.getElementById("file");
+document.querySelector(".upload").prepend(icon("upload"));
 document.querySelector(".upload").setAttribute("tabindex", "0");
 document.querySelector(".upload").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); picker.click(); } });
 picker.addEventListener("change", async () => {
@@ -244,7 +263,7 @@ picker.addEventListener("change", async () => {
     const [status, tools] = await Promise.all([api("/status"), api("/tools")]);
     state.tools = tools;
     document.getElementById("status").textContent = status.provider === "offline"
-      ? "Offline analyst: no language model configured" : `Model: ${status.model}`;
+      ? "Offline analyst, no language model" : `Model: ${status.model}`;
     await refresh();
   } catch (error) {
     notify(error.message);

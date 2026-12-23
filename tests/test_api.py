@@ -41,6 +41,7 @@ def test_cross_site_and_rebinding_are_blocked(client, workspace):
     assert client.get("/api/datasets", headers={"Host": "evil.example"}).status_code == 400
     page = client.get("/")
     assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
+    assert page.headers["cache-control"] == "no-cache"
     assert client.get("/static/vendor/echarts.min.js").status_code == 200
 
 

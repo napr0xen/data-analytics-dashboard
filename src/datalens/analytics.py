@@ -459,7 +459,7 @@ def forecast(ws, dataset, value=None, time=None, grain="month", horizon=3, filte
 def sql(ws: Workspace, sql: str, title: str = "Query result") -> dict:
     out = run_query(ws, sql, max_rows=500)
     columns, rows = out["columns"], out["rows"]
-    findings = [f"The query returned {len(rows):,} row(s)."]
+    findings = [f"The query returned {len(rows):,} {'row' if len(rows) == 1 else 'rows'}."]
     if len(rows) == 1:
         findings = [", ".join(f"{c} = {fmt(v) if isinstance(v, (int, float)) else v}"
                               for c, v in zip(columns, rows[0])) + "."]

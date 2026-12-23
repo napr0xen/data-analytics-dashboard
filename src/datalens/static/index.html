@@ -4,15 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DataLens</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/vendor/echarts.min.js" defer></script>
   <script type="module" src="/static/app.js"></script>
 </head>
 <body>
   <aside>
-    <h1>DataLens</h1>
+    <h1><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5M7.5 12.5v-2M10.5 12.5v-5M13.5 12.5V9"/></svg>DataLens</h1>
     <p id="status" class="muted">Connecting…</p>
-    <label class="upload" for="file">Add data<span>CSV, Excel, JSON, Parquet, SQLite</span></label>
+    <label class="upload" for="file" role="button">Add data</label>
+    <p id="formats" class="muted">CSV, Excel, JSON, Parquet, SQLite</p>
     <input id="file" type="file" class="sr-only" accept=".csv,.tsv,.txt,.json,.jsonl,.ndjson,.parquet,.xlsx,.db,.sqlite,.sqlite3">
     <h2>Datasets</h2>
     <ul id="datasets"></ul>
@@ -22,7 +24,7 @@
       <button data-view="overview">Overview</button>
       <button data-view="ask">Ask</button>
       <button data-view="analyze">Analyze</button>
-      <button data-view="report">History &amp; report</button>
+      <button data-view="report">History</button>
     </nav>
     <p id="notice" role="alert" hidden></p>
     <section id="view" aria-live="polite"></section>

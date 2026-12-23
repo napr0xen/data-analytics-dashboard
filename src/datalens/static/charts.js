@@ -18,6 +18,15 @@ export function chartOption(spec, dark) {
         inRange: { color: dark ? ["#eb6263", "#383838", "#338ced"] : ["#ec4647", "#efefef", "#257de0"] } },
       series: [{ type: "heatmap", data: spec.series[0].data, label: { show: spec.x.length <= 8 } }] };
   }
+  // A change breakdown reads as a ranked list: names on the left, falls and rises told apart.
+  if (spec.type === "bar" && spec.series.length === 1 && spec.series[0].name.startsWith("change")) {
+    const down = dark ? "#eb6263" : "#c2363a";
+    return { ...base, grid: { left: 8, right: 16, top: 8, bottom: 8, containLabel: true },
+      xAxis: axis({ type: "value" }),
+      yAxis: axis({ type: "category", data: spec.x, inverse: true, axisTick: { show: false }, axisLabel: { color: ink, interval: 0 } }),
+      series: [{ name: spec.series[0].name, type: "bar", barMaxWidth: 20,
+        data: spec.series[0].data.map((v) => ({ value: v, itemStyle: { color: v < 0 ? down : colors[0], borderRadius: 2 } })) }] };
+  }
   const forecast = spec.series.some((s) => s.name === "forecast");
   const series = spec.series.map((s, i) => ({
     name: s.name, type: spec.type, data: s.data, connectNulls: false,
