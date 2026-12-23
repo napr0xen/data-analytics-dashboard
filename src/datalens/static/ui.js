@@ -16,6 +16,8 @@ export function el(tag, attrs = {}, ...children) {
 const ICONS = {
   trash: "M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6",
   upload: "M12 16V4M7 9l5-5 5 5M4 20h16",
+  check: "M4 12.5 9.5 18 20 6.5",
+  arrow: "M5 12h14M13 6l6 6-6 6",
   alert: "M12 9v4M12 17h.01M10.3 4 2.6 18a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 4a2 2 0 0 0-3.4 0",
 };
 

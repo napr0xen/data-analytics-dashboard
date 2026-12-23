@@ -1,4 +1,5 @@
 import { api, busy, disposeCharts, disposeDetached, drawChart, el, icon, note, notify, plural, resultCard, table } from "./ui.js";
+import { emptyFigure, lens, profiler } from "./viz.js";
 
 const state = { datasets: [], current: null, view: "overview", tools: {}, profiles: {} };
 const view = document.getElementById("view");
@@ -29,13 +30,25 @@ function renderSidebar() {
       } }, icon("trash")))));
 }
 
+// One highlight slides between tabs, so a view change reads as movement along the bar.
+const ink = el("span", { class: "ink", "aria-hidden": "true" });
+document.querySelector("nav").prepend(ink);
+function moveInk() {
+  const on = document.querySelector('nav button[aria-current="true"]');
+  if (!on) return;
+  ink.style.width = `${on.offsetWidth}px`;
+  ink.style.transform = `translate(${on.offsetLeft}px, ${on.offsetTop}px)`;
+}
+window.addEventListener("resize", moveInk);
+
 async function show(name) {
   state.view = name;
   notify("");
   disposeCharts();
   for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-current", String(b.dataset.view === name));
+  moveInk();
   if (!state.current && name !== "report") {
-    view.replaceChildren(el("div", { class: "empty" }, el("h2", {}, "Add a file to start"),
+    view.replaceChildren(el("div", { class: "empty" }, emptyFigure(), el("h2", {}, "Add a file to start"),
       el("p", {}, "Upload a spreadsheet, export or SQLite database. You can then ask questions, and every number in an answer links to the calculation behind it."),
       el("button", { class: "primary", onclick: () => document.getElementById("file").click() }, "Choose a file")));
     return;
@@ -87,25 +100,15 @@ async function overviewView() {
   const p = await profileOf(state.current);
   const trend = await trendCard(p);
   const missing = p.columns.reduce((n, c) => n + c.missing, 0);
-  const histograms = p.columns.filter((c) => c.histogram).slice(0, 6).map((c) => {
-    const plot = el("div", { class: "chart small", role: "img", "aria-label": `Distribution of ${c.name}: minimum ${c.min}, median ${c.median}, maximum ${c.max}` });
-    requestAnimationFrame(() => plot.isConnected && drawChart(plot, { type: "bar",
-      x: c.histogram.counts.map((_, i) => Number(c.histogram.edges[i].toPrecision(3))),
-      series: [{ name: "rows", data: c.histogram.counts }] }));
-    return el("div", { class: "card" }, el("h3", {}, c.name), plot);
-  });
   return [
     el("h2", {}, p.title),
     el("p", { class: "lede" }, [plural(p.rows, "row"), plural(p.columns.length, "column"),
       plural(missing, "missing value"), plural(p.duplicates, "duplicate row")].join(" · ")),
     trend,
     el("div", { class: "card" }, el("h3", {}, "Questions to start with"), el("div", { class: "chips" },
-      p.suggestions.map((s) => el("button", { onclick: async () => { await show("ask"); submitQuestion(s); } }, s)))),
+      p.suggestions.map((s) => el("button", { onclick: async () => { await show("ask"); submitQuestion(s); } }, s, icon("arrow"))))),
     p.warnings.length ? el("div", { class: "card" }, el("h3", {}, "Data quality"), p.warnings.map(note)) : null,
-    el("div", { class: "card" }, el("h3", {}, "Columns"),
-      table(["column", "type", "role", "missing", "distinct", "min", "max"],
-        p.columns.map((c) => [c.name, c.type, c.role, c.missing, c.distinct, c.min, c.max]))),
-    histograms.length ? el("div", { class: "grid" }, histograms) : null,
+    el("div", { class: "card" }, el("h3", {}, "Columns"), profiler(p)),
     el("div", { class: "card" }, el("h3", {}, "First rows"), table(p.preview.columns, p.preview.rows)),
   ].filter(Boolean);
 }
@@ -132,9 +135,10 @@ let log;
 async function submitQuestion(question) {
   const button = document.querySelector("form.ask button");
   await busy(button, async () => {
-    const pending = el("p", { class: "muted" }, "Analysing…");
+    const elapsed = el("span", {}, "Analysing…");
+    const pending = el("p", { class: "pending" }, lens(), elapsed);
     const started = Date.now();
-    const clock = setInterval(() => { pending.textContent = `Analysing… ${Math.round((Date.now() - started) / 1000)}s`; }, 1000);
+    const clock = setInterval(() => { elapsed.textContent = `Analysing… ${Math.round((Date.now() - started) / 1000)}s`; }, 1000);
     log.append(el("p", { class: "question" }, question), pending);
     pending.scrollIntoView({ block: "nearest" });
     try {
@@ -165,7 +169,7 @@ async function askView() {
   const clear = el("button", { onclick: (e) => busy(e.currentTarget, async () => { await api("/messages", { method: "DELETE" }); await show("ask"); }) }, "Clear conversation");
   return [
     el("h2", {}, `Ask about ${state.current}`),
-    el("div", { class: "chips" }, p.suggestions.map((s) => el("button", { onclick: () => submitQuestion(s) }, s))),
+    el("div", { class: "chips" }, p.suggestions.map((s) => el("button", { onclick: () => submitQuestion(s) }, s, icon("arrow")))),
     log,
     messages.length ? clear : "",
     el("div", { class: "composer" },
@@ -249,7 +253,8 @@ async function reportView() {
         el("span", { class: "muted" }, `${new Date(a.created * 1000).toLocaleString()} · ${a.result.findings[0]}`))),
       el("button", { onclick: (e) => busy(e.currentTarget, async () => {
         const out = await api(`/analyses/${a.id}/replay`, { method: "POST" });
-        status.textContent = `${out.reproduced ? "Reproduced" : "Not reproduced"}: ${out.reason}`;
+        status.replaceChildren(el("span", { class: out.reproduced ? "verdict" : "verdict bad" }, icon(out.reproduced ? "check" : "alert"),
+          `${out.reproduced ? "Reproduced" : "Not reproduced"}: ${out.reason}`));
       }) }, "Re-run and verify"), status);
   });
   return [el("h2", {}, "History and reports"), el("p", { class: "lede" }, "Tick the analyses to include, then download a report"),

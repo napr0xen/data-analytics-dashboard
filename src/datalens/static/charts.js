@@ -7,7 +7,8 @@ export function chartOption(spec, dark) {
   const colors = PALETTE[dark ? "dark" : "light"];
   const ink = dark ? "#a3a3a3" : "#5f5e5a";
   const grid = dark ? "#2c2c2c" : "#e8e7e2";
-  const base = { color: colors, textStyle: { color: ink }, animation: false,
+  const base = { color: colors, textStyle: { color: ink }, // Lines draw in once, unless the reader asked for less motion.
+    animation: !window.matchMedia("(prefers-reduced-motion: reduce)").matches, animationDuration: 600, animationEasing: "cubicOut",
     tooltip: { renderMode: "richText", trigger: spec.type === "line" || spec.type === "bar" ? "axis" : "item" } };
   const axis = (extra) => ({ axisLabel: { color: ink, hideOverlap: true }, splitLine: { lineStyle: { color: grid } }, ...extra });
   if (spec.type === "heatmap") {
@@ -31,6 +32,7 @@ export function chartOption(spec, dark) {
   const series = spec.series.map((s, i) => ({
     name: s.name, type: spec.type, data: s.data, connectNulls: false,
     ...(spec.type === "line" && { showSymbol: false, lineStyle: { width: 2, type: s.style || "solid" },
+      ...(spec.series.length === 1 && { areaStyle: { opacity: 0.1 } }),
       ...(forecast && i > 0 && { color: colors[1] }) }),
     ...(spec.type === "bar" && { itemStyle: { borderRadius: [4, 4, 0, 0] }, barMaxWidth: 40 }),
   }));
